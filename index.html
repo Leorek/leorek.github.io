@@ -2,30 +2,96 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/jpeg" href="/avatar.jpg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4e6c8" />
-    <title>Leo — Product Engineer</title>
-    <meta
-      name="description"
-      content="Leo — Product Engineer in Málaga. TypeScript, NestJS & Postgres by day; Unreal Engine 5 & Godot by night. Step into the studio."
-    />
-    <meta property="og:title" content="Leo — Product Engineer" />
-    <meta
-      property="og:description"
-      content="Products by day, worlds by night. A painterly 3D studio on the Málaga seafront."
-    />
-    <meta property="og:image" content="/avatar.jpg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Juan Alberto Palavecino Constantin, Product Engineer</title>
+    <meta name="description" content="Juan Alberto Palavecino Constantin, Product Engineer. A calm sea in Fuengirola, and a name written in the sand." />
+    <meta name="theme-color" content="#b797a3" />
+    <link rel="canonical" href="https://leorek.github.io/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta property="og:type" content="website" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,300..700,0..100&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
-      rel="stylesheet"
-    />
+    <meta property="og:url" content="https://leorek.github.io/" />
+    <meta property="og:title" content="Juan Alberto Palavecino Constantin, Product Engineer" />
+    <meta property="og:description" content="A calm sea in Fuengirola, and a name written in the sand." />
+    <meta property="og:image" content="https://leorek.github.io/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A low wave curling in the last sun of the afternoon, the castle, the footbridge and the town of Fuengirola along the shore, and Juan Alberto Palavecino Constantin, Product Engineer, written in the sand" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
-    <div id="root"></div>
+    <main>
+      <h1 class="unseen">Juan Alberto Palavecino Constantin</h1>
+      <p class="unseen">Product Engineer</p>
+      <!-- The page without the sea moving. It is all there is without scripts or WebGL, or when a device cannot keep up. -->
+      <picture id="still"></picture>
+      <noscript>
+        <picture class="still">
+          <source srcset="/still/golden-tall.webp" media="(max-aspect-ratio: 9/10)" />
+          <img src="/still/golden.webp" alt="A low wave curling at golden hour, the castle, the footbridge and the town of Fuengirola along the shore, and Juan Alberto Palavecino Constantin, Product Engineer, written in the sand with a finger" />
+        </picture>
+      </noscript>
+      <script>
+        // The time of day, from the device clock alone. It is read as if the clock hung in Fuengirola (36.54 N, 4.62 W,
+        // summer time included), so sunrise and sunset follow the seasons there. The scene works in "dial" hours:
+        // 6 is always sunrise, 12 noon and 18 sunset. For tests and captures: ?hour=21.5&date=2026-06-21
+        const asked = new URLSearchParams(location.search)
+        function today() {
+          let d = new Date(asked.get('date') ?? Date.now())
+          if (isNaN(d)) d = new Date()
+          return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5 // days
+        }
+        function sunTimes() {
+          const n = today() - Date.UTC(new Date(today() * 864e5).getUTCFullYear(), 0, 0) / 864e5
+          const b = (2 * Math.PI * (n - 81)) / 365
+          const tilt = 0.4091 * Math.sin(b)
+          const half = (Math.acos((-0.0145 - Math.sin(0.6377) * Math.sin(tilt)) / (Math.cos(0.6377) * Math.cos(tilt))) * 12) / Math.PI
+          const noon = 13.31 - 0.1645 * Math.sin(2 * b) + 0.1255 * Math.cos(b) + 0.025 * Math.sin(b) + (n > 87 && n < 298 ? 1 : 0)
+          return [noon - half, noon + half]
+        }
+        function convert(x, from, to) {
+          const ahead = (a, b) => (b - a + 48) % 24
+          const i = from.findIndex((a, i) => ahead(a, x) <= ahead(a, from[(i + 1) % 4]))
+          const j = (i + 1) % 4
+          return (to[i] + (ahead(from[i], x) / ahead(from[i], from[j])) * ahead(to[i], to[j])) % 24
+        }
+        // around sunrise and sunset an hour is an hour; noon and midnight stretch or shrink with the season
+        const knots = ([rise, set]) => [rise - 2, rise + 2, set - 2, set + 2]
+        const toDial = (hour) => convert(hour, knots(sunTimes()), [4, 8, 16, 20])
+        const toClock = (dial) => convert(dial, [4, 8, 16, 20], knots(sunTimes()))
+        function clockHour() {
+          const d = new Date()
+          const h = parseFloat(asked.get('hour'))
+          return h >= 0 && h <= 24 ? h : d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600
+        }
+        // The still for a dial hour. The colour behind it is its own, so nothing bright flashes at night.
+        const STILLS = [
+          [4.4, 'night', '#364876'], [6.9, 'dawn', '#8d88a9'], [15.4, 'day', '#90b3bc'], [17.4, 'golden', '#b797a3'],
+          [18.6, 'sunset', '#965078'], [19.6, 'dusk', '#6a5483'], [24, 'night', '#364876'],
+        ]
+        function showStill(dial) {
+          const [, name, colour] = STILLS.find((s) => dial <= s[0])
+          const still = document.getElementById('still')
+          if (still.dataset.name === name) return
+          still.dataset.name = name
+          document.documentElement.style.background = colour
+          document.querySelector('meta[name=theme-color]').content = colour
+          const tall = document.createElement('source')
+          tall.media = '(max-aspect-ratio: 9/10)'
+          tall.srcset = "/still/" + name + '-tall.webp'
+          const img = document.createElement('img')
+          img.alt = `A low wave curling ${{ night: 'under the moon', dawn: 'at dawn', day: 'in full daylight', golden: 'at golden hour', sunset: 'at sunset', dusk: 'at dusk' }[name]}, the castle, the footbridge and the town of Fuengirola along the shore, and Juan Alberto Palavecino Constantin, Product Engineer, written in the sand with a finger`
+          img.fetchPriority = 'high'
+          still.replaceChildren(tall, img)
+          img.src = "/still/" + name + '.webp' // last, or Safari downloads both
+        }
+        showStill(toDial(clockHour()))
+      </script>
+      <nav class="chip" aria-label="Profiles">
+        <a href="https://github.com/leorek">GitHub</a>
+        <a href="https://es.linkedin.com/in/juan-palavecino">LinkedIn</a>
+      </nav>
+      <div id="root"></div>
+    </main>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
