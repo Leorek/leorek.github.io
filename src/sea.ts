@@ -65,11 +65,35 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       float n = floor((uTime - 2. - KX*(240.+uX))/P) + aRow.y;
       // the lens looks along the shore: columns crowd close by and thin out with distance
       float x = uX - 1. + 13.*aRow.x + 226.*pow(aRow.x, 3.4);
+      // Redistribute existing columns across the plunging section,
+      // especially on narrow screens. Neighbouring strips overlap on flats.
+      float focus = smoothstep(.96,1.55,waveOf(n).x+3.9*heroAt(n,18.));
+      float u = aRow.x;
+      x = mix(x,uX-1.+13.*u+55.*u*u+171.*pow(u,9.),focus);
       float side = aRow.z, k = aRow.w;
+      // Cull columns beyond the side of the lens before sampling the
+      // profile five times. Keep a margin for the projecting lip and
+      // the flats joining adjacent crests, including in the reflection.
+      float D = crestD(n,x);
+      vec4 centre = projectionMatrix*viewMatrix*vec4(x,0.,-D,1.);
+      float slack = side == 0. ? 9. : 23.;
+      if(abs(centre.x)-centre.w > slack*(1.+projectionMatrix[0][0])){
+        gl_Position = centre; return;
+      }
+      if(D < -1.7 && crestD(n+1.,x)<-1.7){
+        vP = vec3(x,0.,-D); vN = vec3(0.,1.,0.);
+        vA = vec4(0.); vB = vec4(D,D,9.,0.);
+        gl_Position = centre; return;
+      }
       Sea s = seaPoint(x, n, side, k);
       float ek = side != 0. ? .06 : .010, ex = .03 + .3*aRow.x*aRow.x;
       vec3 a = seaPoint(x, n, side, max(k-ek, 0.)).p, b = seaPoint(x, n, side, min(k+ek, 1.05)).p;
-      vec3 r = seaPoint(x+ex, n, side, k).p, l = seaPoint(x-ex, n, side, k).p;
+      vec3 r = seaPoint(x+ex, n, side, k).p;
+      #ifdef MIRROR
+        vec3 l = s.p;
+      #else
+        vec3 l = seaPoint(x-ex, n, side, k).p;
+      #endif
       vec3 t = (b-a)*(side < -.5 ? -1. : 1.);
       vN = normalize(cross(t, r-l)+vec3(0,1e-5,0)); vP = s.p;
       vA = vec4(s.H, s.stage, s.q, s.arc); vB = vec4(s.D, s.from, s.thick, mod(n, 64.));
@@ -90,6 +114,7 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
     #endif
       float near = smoothstep(60., 8., dist), up = vP.y/max(H, .25), big = smoothstep(.9, 2.6, H);
       float tall = smoothstep(.22, .55, H);
+      float heavy = smoothstep(.98,1.65,H);
       float face = smoothstep(.29, .43, q)*smoothstep(.97, .84, q)*tall;   // lip, hollow and wall, seen from the beach
       float white = smoothstep(.69, .80, st)*tall*step(.001, q)*step(q, .999);
       vec2 m = vec2(vP.x, -from);                                          // the water that is here now
@@ -119,6 +144,7 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       vec2 tq = vec2(from*.030, vP.x*.062 + from*.006 + (b2.g-.5)*.012)*mix(1.7, 1., big) + vec2(id*.17, id*.37);
       float thread = mix(.5, brush(tq).b, mix(.42, 1., big));
       float fine = texture2D(uNoise, vec2(vP.x*mix(1.3, .62, big) + id*.71, from*.09 + .3)).g;
+      thread = mix(thread,.5,heavy);
       float depth = thick*(.55 + .9*thread)*mix(1., .75, fine*mix(.4, 1., big)) + .02*H;
       float seeSun = max(dot(-V, uSun), 0.);
       // It comes through where the light stands on the far side of the wave, out at sea. Once the sun has gone behind the
@@ -133,6 +159,66 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       float hollow = smoothstep(.40, .55, st)*smoothstep(.50,.60,q)*smoothstep(.86,.68,q)*smoothstep(.86,.72,st);
       wall = mix(wall, c_deep*.55 + c_mid*.12, hollow*.72*(1.-smoothstep(.45,.95,pass)));
       wall = mix(wall, wall*1.35 + c_glow*.05, smoothstep(.50,.80,thread)*smoothstep(1.,.3,up)*.8);
+      // Follow the curved cross section, from the trough up to the
+      // crest. Shear the eddies across it as the face stretches.
+      float comb = 0., spume = 0., glaze = 0.;
+      if(heavy > 0. && q>.12 && q<.99){
+        float approach = smoothstep(.18,.50,st);
+        float climb = (q-.48)*5.8+.24*t+.39*approach;
+        vec2 flow = vec2(vP.x*.18+id*.53,climb);
+        vec3 eddy = brush(flow*vec2(.31,.28)).rgb;
+        flow.x += .44*(eddy.g-.5)+.28*(q-.62)+.91*(q-.63)*(q-.63);
+        flow.y += .14*(eddy.g-.5);
+        vec3 swell = brush(flow*vec2(.68,.41)+.31).rgb;
+        vec3 braid = brush(flow*vec2(1.63,.65)+.052*swell.gb).rgb;
+        float swellLight = .62*eddy.g+.38*swell.g;
+        float flare = smoothstep(.48,.78,swellLight+.15*(braid.g-.5));
+        float lines = smoothstep(.66,.93,braid.r+.27*(swell.g-.5));
+        float facing = max(dot(-V,uDisc),0.)*uBeam*mix(open,1.,uNight);
+        vec3 sky = mix(c_skyFar,c_skyLow,.35);
+        vec3 source = mix(sky,c_sun,.64*facing);
+        float night = uNight*(1.-uBeam*.64);
+        vec3 transmitted = mix(c_glow,source,.19+.26*facing)*(1.-.39*night);
+        float height = clamp(up+.22*(swellLight-.5)+.046*(braid.g-.5),0.,1.);
+        float thin = exp(-5.4*thick/max(H,.5)*(.91+.72*(swellLight-.5)));
+        float over = smoothstep(.34,.55,st)*(1.-smoothstep(.70,.81,st));
+        float inside = over*smoothstep(.50,.60,q)*(1.-smoothstep(.69,.85,q));
+        float lip = over*smoothstep(.22,.37,q)*(1.-smoothstep(.49,.57,q));
+        vec3 water = mix(c_deep*.53,c_mid,smoothstep(.04,.89,height));
+        water = mix(water,transmitted,smoothstep(.51,1.05,height)*(.56+.31*facing));
+        water *= .81+.40*swellLight+.10*(braid.g-.5);
+        water = mix(water,c_deep*.26+sky*.016,inside*.92);
+        float glass = clamp(thin*.64+.24*flare+.83*(swellLight-.5),0.,1.);
+        vec3 sheet = mix(c_mid*.79,transmitted,glass)*(.66+.39*flare);
+        // A little sky along the turning shoulder, a band of
+        // reflected blue below, and light through the last thin rim.
+        float roll = smoothstep(.43,.88,height+.27*(swellLight-.5));
+        float vein = smoothstep(.43,.79,braid.b+.42*(swell.g-.5));
+        sheet = mix(c_deep*.59,sheet,.17+.62*roll+.13*vein);
+        sheet += transmitted*(.19*vein+.11*lines)*smoothstep(.15,.55,height);
+        sheet += source*(.04+.48*facing)*thin*thin;
+        sheet = mix(sheet,c_deep*.53,inside*.63);
+        water = mix(water,sheet,lip);
+        float current = smoothstep(.35,.8,eddy.g+.37*(braid.g-.5));
+        water += transmitted*(.11*flare+.073*lines+.12*current*vein)*smoothstep(.08,.38,up)*(1.-inside);
+        // A broken reflection sweeping from the trough around the
+        // inside of the tube gives its curve a visible lower edge.
+        float bounce = smoothstep(.56,.91,swell.b+.52*(eddy.g-.5));
+        water += inside*(.13*flare+.035*lines+.18*bounce)*c_mid;
+        wall = mix(wall,water,heavy);
+        float pull = smoothstep(.43,.73,eddy.g+.55*(swell.g-.5));
+        // Surface foam follows the particle path from the flat water
+        // into the trough, stretching as it passes up the wall.
+        vec2 trail = vec2(flow.x*1.45,.17*climb)+.12*swell.gb;
+        float strand = smoothstep(.71,.91,brush(trail).r);
+        comb = heavy*(1.-white)*pull*strand*smoothstep(.54,.70,q)*smoothstep(.97,.81,q)*(1.-inside*.82);
+        float ridge = smoothstep(.88,1.06,up+.26*(swell.g-.5)+.15*(braid.g-.5));
+        spume = heavy*ridge*approach*(.08+.91*lines+.37*flare);
+        glaze = heavy*lip*(1.-ridge)*(.27+.48*(1.-roll))*(1.-.55*vein);
+        float glint = smoothstep(.72,.93,braid.b)*smoothstep(.54,.91,height);
+        wall += heavy*glint*transmitted*.12*(1.-inside);
+      }
+      face = max(face,heavy*smoothstep(.17,.31,q)*smoothstep(.98,.85,q));
       c = mix(c, wall, face);
       // the same light at the top of any swell, before it breaks
       c = mix(c, lit, smoothstep(.55,1.02,up)*smoothstep(.10,.3,st)*(1.-white)*tall*smoothstep(.24,.36,q)*.55*(1.-face));
@@ -181,11 +267,25 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       float weave = laceAt(tm, clamp(edge*mix(.40, .56, fall)*(.6+.8*holes) + .10*fall*step(q,.5), 0., 1.), .12);
       #ifndef FAR
         float torn = edge*smoothstep(.45,.60,st)*(.55 + .9*patchy);
-        if(tip > .4 && st > .45 && torn > .30 + .55*holes && max(laceAt(tm*1.3, .62*(1.-torn*.55), .05), step(.45, beads)*step(torn, 1.05)) < .5) discard;
+        // Erode the advancing rim in surface coordinates. Long gaps
+        // open between the rivulets before the last beads separate.
+        if(heavy>0. && tip>.01 && abs(q-.5)<.29){
+          float rim = 1.-smoothstep(.001,.098,abs(q-.5));
+          vec2 strand = vec2(vP.x*.42+id+q*1.6, q*9.-.47*t);
+          vec2 gust = brush(strand*vec2(.24,.43)).gb-.5;
+          vec3 ribbon = brush(strand*vec2(1.13,.91)+gust*.11);
+          float reach = rim*smoothstep(.41,.66,st);
+          float gap = reach*.94+1.13*(ribbon.g-.5)+.61*gust.x+.33*(beads-.35);
+          if(heavy>.5 && reach>.14 && gap>.75 && beads<.64) discard;
+          float rimFoam = smoothstep(.23,.71,gap)*(.31+.43*beads);
+          weave = mix(weave,max(weave*(.08+.27*rim),rimFoam),heavy);
+        }
+        if(heavy<=.5 && tip > .4 && st > .45 && torn > .30 + .55*holes && max(laceAt(tm*1.3, .62*(1.-torn*.55), .05), step(.45, beads)*step(torn, 1.05)) < .5) discard;
       #endif
       lace *= 1. - tip*smoothstep(.44, .52, st);                              // what floated on the water does not hang from the lip
       float fray = tip*weave*smoothstep(.22,.36,q)*smoothstep(.80,.62,q);
-      lace = max(lace, fray);
+      lace *= 1.-heavy*face*smoothstep(.22,.50,st)*.95;
+      lace = max(max(lace,fray), max(comb*.63,spume));
 
       // ---- broken water: a net of froth pouring down the front, milky water showing between the threads
       vec2 fw = vec2(vP.x + id*5.3 + (b2.r-.5)*.5, arc*.72 + t*1.15*mix(.5, 1., big))*mix(2.4, 1., big);
@@ -196,6 +296,7 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       float dense = (mix(.60, .46, age) + .13*churn)*mix(.52, 1.16, smoothstep(.15,.95, up*1.7 + (heap-.5)*1.6));
       float net = max(laceAt(fw*1.3, dense, .15), laceAt(fw*3.1+1.7, dense*.92, .20)*.85);
       float cover = net*max(white, churn)*body2;
+      cover = max(cover,body2*max(white,churn)*heavy*smoothstep(.24,.70,heap)*.73);
       float foam = clamp(max(lace, cover), 0., 1.);
 
       // light: tops catch it, hollows fall into violet, and it glows where the sun is behind
@@ -212,6 +313,9 @@ export const seaMaterial = (uniforms: Record<string, IUniform>, kind: 'near' | '
       fc += c_sun*fray*seeSun*.25;
       c = mix(c, fc, foam*mix(.88,.95,white)*(1.-.35*face*(1.-tip)*(1.-white)));
 
+      // The unbroken part of the lip still shows the dark barrel
+      // between the patches of entrained air.
+      c = mix(c, mix(c_deep,c_mid,.48),glaze*(1.-foam)*(1.-churn));
       c = haze(c, -V, dist);
       float alpha = 1.;
     #ifdef NEAR
