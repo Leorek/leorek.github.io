@@ -3,7 +3,7 @@
 import bedUrl from './assets/bed.mp3'
 import wavesUrl from './assets/waves.mp3'
 import { control, toggleSound } from './control'
-import { KX, PERIOD, SWASH, travel, wave } from './waves'
+import { KX, PERIOD, SWASH, boost, landing, runUp, travel, wave } from './waves'
 
 const SPOTS = [
   { x: 1, pan: -0.5, near: 1 },
@@ -110,11 +110,14 @@ export function buildSea(ctx: BaseAudioContext, end: AudioNode, bed: AudioBuffer
         for (const h of control.raised)
           if (h.x === n) {
             const k = h.z * Math.exp(-(((s.x - h.y) / h.w) ** 2))
-            size += k * 3.9
-            reach = Math.max(reach, Math.min(k * 9, 7.4))
+            size += k * boost(size)
+            reach = Math.max(reach, runUp(h, s.x))
           }
         const shore = n * PERIOD + KX * s.x
-        const down = t - (shore - travel(1.1 + 2.7 * size ** 0.92) + 0.35 * Math.sqrt(size)) // since the lip came down
+        const impact = size >= 1.54
+          ? shore - travel(landing(size, s.x))
+          : shore - travel(1.1 + 2.7 * size ** 0.92) + 0.35 * Math.sqrt(size)
+        const down = t - impact
         if (down > -0.28 && down < 1 && !s.broke.has(n)) {
           s.broke.add(n)
           const at = now + 0.02

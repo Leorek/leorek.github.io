@@ -23,6 +23,7 @@ export const control = {
   drawing: false,
   holding: false,
   holdX: 0,
+  presses: 0,
   hover: '' as '' | 'sky' | 'sea' | 'sand',
   sound: false,
   waveUsed: false, // the hint goes once it has done its job
@@ -48,8 +49,10 @@ setInterval(() => {
 export function hold(on: boolean, x = 0) {
   if (on === control.holding) return
   control.holding = on
-  if (on) control.holdX = x
-  else control.waveUsed = true
+  if (on) {
+    control.holdX = x
+    control.presses++
+  } else control.waveUsed = true
   emit()
 }
 export function toggleSound() {

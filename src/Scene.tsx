@@ -27,7 +27,7 @@ import { castleGeometry, castleMaterial, coastGeometry, coastMaterial } from './
 import { lamps, shoreGeometry, townGeometry, townMaterial } from './town'
 import { skyGeometry, skyMaterial } from './sky'
 import { sprayGeometry, sprayMaterial } from './spray'
-import { HEROES, KX, PERIOD, SWASH, crestAt, fillWaves, makeProfiles, travel, wave } from './waves'
+import { HEROES, KX, PERIOD, SWASH, boost, crestAt, fillWaves, landing, makeProfiles, runUp, travel, wave } from './waves'
 
 const query = new URLSearchParams(location.search)
 export const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches || query.has('still')
@@ -60,6 +60,7 @@ function makeWorld(gl: WebGLRenderer) {
   const noise = { value: makeNoise(gl, LOW ? 1024 : 2048) as Texture }
   const waves: Record<string, IUniform> = {
     uTime: { value: START },
+    uDraw: { value: 0 },
     uHero: { value: Array.from({ length: HEROES }, () => new Vector4(-1e4, 0, 0, 13)) },
     uWaves: { value: new Float32Array(32) },
     uProfile: { value: makeProfiles() },
@@ -155,6 +156,7 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
       clock: START,
       speed: 1,
       heroes: [] as Hero[],
+      presses: control.presses,
       shake: 0,
       sunFor: -1,
       slow: 0,
@@ -406,7 +408,10 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
     s.heroes = s.heroes.filter((h) => T.value < h.v.x * PERIOD + KX * h.v.y + SWASH)
     let held = s.heroes.find((h) => !h.released)
     const running = s.heroes.some((h) => h.released && far(h) > 4)
-    if (control.holding && !held) {
+    // A quick tap can start and finish between two animation frames.
+    const tapped = s.presses !== control.presses
+    s.presses = control.presses
+    if ((control.holding || tapped) && !held) {
       const { peak, spread } = s.view
       const x = Math.min(Math.max(control.holdX, peak - 2), peak + 10) // always where the picture shows it whole
       // far enough out that a wave already on its way can finish breaking first
@@ -422,7 +427,7 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
     }
     let want = 1
     if (held) {
-      held.v.z += (1 - held.v.z) * (1 - Math.exp(-dt * 1.2))
+      held.v.z = Math.min(1, held.v.z + dt * (1.04 - 0.91 * held.v.z))
       want = far(held) > 30 ? 1.6 : 0.1 // time almost stops while it grows
       if (!control.holding) {
         held.released = true
@@ -430,7 +435,15 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
       }
     } else if (s.heroes.some((h) => far(h) > 24)) want = 1.5
     if (s.heroes.some((h) => h.released && far(h) < 24 && far(h) > 2)) want = 0.75 // never cut a crash short
-    for (const h of s.heroes) if (h.released && far(h) < 12 && far(h) > 8) s.shake = Math.max(s.shake, h.v.z)
+    let draw = 0
+    for (const h of s.heroes) {
+      const d = far(h)
+      const base = wave(h.v.x)[0]
+      const hit = landing(base + boost(base) * h.v.z, h.v.y)
+      if (h.released && d < hit && d > hit - 0.85) s.shake = Math.max(s.shake, h.v.z)
+      draw = Math.max(draw, Math.min(1, h.v.z * 2.1) * smooth(hit, hit + 14, d))
+    }
+    u.uDraw.value = STILL ? 0 : draw * 1.28
 
     if (STILL) {
       // no motion: show the instant the wave breaks instead of the way there
@@ -471,7 +484,7 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
       const since = T.value - KX * s.nameX
       for (let n = Math.floor(since / PERIOD); n * PERIOD > since - SWASH; n--) {
         const a = (since - n * PERIOD) / SWASH
-        const raised = s.heroes.some((h) => h.v.x === n && h.v.z * Math.exp(-(((s.nameX - h.v.y) / h.v.w) ** 2)) > 0.3)
+        const raised = s.heroes.some((h) => h.v.x === n && runUp(h.v, s.nameX) > 3)
         if ((wave(n)[1] > 4 || raised) && a > 0.09 && a < 0.74) covered = true
       }
       if (covered) {
@@ -565,10 +578,11 @@ export function Scene({ onReady, onFail }: { onReady: () => void; onFail: () => 
     for (const h of s.heroes) {
       const D = far(h)
       if (D < 0 || D > 60) continue
+      const base = wave(h.v.x)[0]
       const down = 1 - 0.78 * smooth(5.5, -1, D) // it has broken and is sinking
       for (let x = h.v.y - 12; x <= h.v.y + 18; x += 3) {
         const k = h.v.z * Math.exp(-(((x - h.v.y) / h.v.w) ** 2))
-        const p = s.a.set(x, (wave(h.v.x)[0] + k * 3.9) * 1.1 * down, -crestAt(h.v.x, x, T.value)).project(s.base)
+        const p = s.a.set(x, (base + k * boost(base)) * 1.22 * down, -crestAt(h.v.x, x, T.value)).project(s.base)
         if (p.z < 1 && Math.abs(p.x) < 1.1) top = Math.max(top, p.y)
       }
     }
